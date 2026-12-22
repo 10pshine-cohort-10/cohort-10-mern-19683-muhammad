@@ -1,0 +1,36 @@
+const { expect } = require('chai');
+const sinon = require('sinon');
+const { errorHandler, notFound } = require('../src/middleware/errorHandler');
+
+const makeRes = () => {
+  const res = {};
+  res.status = sinon.stub().returns(res);
+  res.json = sinon.stub().returns(res);
+  return res;
+};
+
+describe('errorHandler', () => {
+  it('logs unexpected errors and hides their message', () => {
+    const req = { log: { error: sinon.spy(), warn: sinon.spy() } };
+    const res = makeRes();
+    errorHandler(new Error('db password leaked'), req, res, () => {});
+    expect(req.log.error.calledOnce).to.equal(true);
+    expect(res.status.calledWith(500)).to.equal(true);
+    expect(res.json.firstCall.args[0].error.message).to.not.include('leaked');
+  });
+
+  it('passes the message of client errors through', () => {
+    const req = { log: { error: sinon.spy(), warn: sinon.spy() } };
+    const res = makeRes();
+    errorHandler(Object.assign(new Error('Enter your name.'), { status: 400 }), req, res, () => {});
+    expect(req.log.warn.calledOnce).to.equal(true);
+    expect(res.json.firstCall.args[0].error.message).to.equal('Enter your name.');
+  });
+
+  it('notFound forwards a 404 error that names the route', () => {
+    const next = sinon.spy();
+    notFound({ method: 'GET', originalUrl: '/x' }, {}, next);
+    expect(next.firstCall.args[0].status).to.equal(404);
+    expect(next.firstCall.args[0].message).to.equal('GET /x does not exist.');
+  });
+});
