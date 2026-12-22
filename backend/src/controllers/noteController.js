@@ -1,4 +1,5 @@
 const noteService = require('../services/noteService');
+const realtime = require('../realtime');
 const { asyncHandler } = require('../utils');
 const { BadRequestError } = require('../errors');
 
@@ -10,6 +11,7 @@ const parseId = (value) => {
 
 const notify = (req, type, id) => {
   req.log.info({ userId: req.user.id, noteId: id, type }, `note ${type}`);
+  realtime.emit(req.user.id, 'notes:changed', { type, id });
 };
 
 exports.list = asyncHandler(async (req, res) => {
