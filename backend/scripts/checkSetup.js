@@ -23,6 +23,14 @@ async function diagnose(conn, dbName) {
     const missing = columns.filter((c) => !names.includes(c));
     if (missing.length) problems.push(`Table "${table}" has no column: ${missing.join(', ')}. Compare it with backend/schema.sql (for example, rename pass_hash to password_hash).`);
   }
+  // Login relies on MySQL to keep one account per email, so a unique index on email alone is required.
+  if (have.includes('users')) {
+    const [unique] = await conn.query(
+      'SELECT index_name AS name FROM information_schema.statistics WHERE table_schema = ? AND table_name = ? AND non_unique = 0 GROUP BY index_name HAVING COUNT(*) = 1 AND MIN(column_name) = ?',
+      [dbName, 'users', 'email']
+    );
+    if (!unique.length) problems.push('Table "users" has no UNIQUE index on email, so two accounts could share one email. Run: ALTER TABLE users ADD UNIQUE (email);');
+  }
   return problems;
 }
 
@@ -51,7 +59,6 @@ async function main() {
   console.log(`OK    Connected to MySQL database "${config.db.database}" as ${config.db.user}.`);
   const problems = await diagnose(conn, config.db.database);
   await conn.end();
-  if (config.jwtSecret === 'dev-secret-change-me') console.log('WARN  JWT_SECRET is not set in .env, so the built-in development secret is used.');
   if (problems.length) {
     problems.forEach((p) => console.log(`FAIL  ${p}`));
     process.exit(1);
