@@ -1,9 +1,10 @@
 const { expect } = require('chai');
 const { diagnose, explain } = require('../scripts/checkSetup');
 
-const fakeConn = (schema) => ({
+const fakeConn = (schema, { uniqueEmail = true } = {}) => ({
   async query(sql, params) {
     if (sql.includes('information_schema.tables')) return [Object.keys(schema).map((name) => ({ name }))];
+    if (sql.includes('information_schema.statistics')) return [uniqueEmail ? [{ name: 'email' }] : []];
     return [(schema[params[1]] || []).map((name) => ({ name }))];
   },
 });
@@ -16,6 +17,18 @@ describe('setup checker', () => {
 
   it('reports no problems for the correct schema', async () => {
     expect(await diagnose(fakeConn(good), 'notes_app')).to.deep.equal([]);
+  });
+
+  it('spots a users table without a unique email index', async () => {
+    const problems = await diagnose(fakeConn(good, { uniqueEmail: false }), 'notes_app');
+    expect(problems).to.have.length(1);
+    expect(problems[0]).to.include('UNIQUE index on email');
+  });
+
+  it('does not look for the index when the users table is missing', async () => {
+    const problems = await diagnose(fakeConn({ notes: good.notes }, { uniqueEmail: false }), 'notes_app');
+    expect(problems).to.have.length(1);
+    expect(problems[0]).to.include('"users" is missing');
   });
 
   it('spots the pass_hash column mistake', async () => {
