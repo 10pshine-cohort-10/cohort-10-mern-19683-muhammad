@@ -40,6 +40,35 @@ describe('authService', () => {
     });
   });
 
+  describe('input checks', () => {
+    it('rejects credentials that are not text with 400 instead of crashing', async () => {
+      await rejects(authService.signup({ name: 123, email: 'a@b.com', password: 'password123' }), 400, 'Name must be text.');
+      await rejects(authService.signup({ name: 'A', email: ['a@b.com'], password: 'password123' }), 400, 'Email must be text.');
+      await rejects(authService.signup({ name: 'A', email: 'a@b.com', password: { x: 1 } }), 400, 'Password must be text.');
+      await rejects(authService.login({ email: 123, password: 'password123' }), 400, 'Email must be text.');
+      await rejects(authService.login({ email: 'a@b.com', password: 42 }), 400, 'Password must be text.');
+    });
+
+    it('rejects a name or email longer than the database columns', async () => {
+      await rejects(authService.signup({ name: 'n'.repeat(101), email: 'a@b.com', password: 'password123' }), 400);
+      await rejects(authService.signup({ name: 'A', email: `${'e'.repeat(250)}@b.com`, password: 'password123' }), 400);
+    });
+
+    it('turns a duplicate insert (two signups at once) into 409 and keeps other errors', async () => {
+      sinon.stub(userRepository, 'findByEmail').resolves(null);
+      const create = sinon.stub(userRepository, 'create');
+      create.onFirstCall().rejects(Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' }));
+      create.onSecondCall().rejects(Object.assign(new Error('connection lost'), { code: 'ECONNRESET' }));
+      await rejects(authService.signup({ name: 'A', email: 'a@b.com', password: 'password123' }), 409);
+      try {
+        await authService.signup({ name: 'A', email: 'a@b.com', password: 'password123' });
+        throw new Error('expected a rejection');
+      } catch (err) {
+        expect(err.code).to.equal('ECONNRESET');
+      }
+    });
+  });
+
   describe('login', () => {
     it('returns the user and a token for valid credentials', async () => {
       const hash = await bcrypt.hash('password123', 4);

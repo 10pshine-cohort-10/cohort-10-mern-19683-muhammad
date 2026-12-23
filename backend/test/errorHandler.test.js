@@ -1,5 +1,6 @@
 const { expect } = require('chai');
 const sinon = require('sinon');
+const { BadRequestError } = require('../src/errors');
 const { errorHandler, notFound } = require('../src/middleware/errorHandler');
 
 const makeRes = () => {
@@ -22,9 +23,25 @@ describe('errorHandler', () => {
   it('passes the message of client errors through', () => {
     const req = { log: { error: sinon.spy(), warn: sinon.spy() } };
     const res = makeRes();
-    errorHandler(Object.assign(new Error('Enter your name.'), { status: 400 }), req, res, () => {});
+    errorHandler(new BadRequestError('Enter your name.'), req, res, () => {});
     expect(req.log.warn.calledOnce).to.equal(true);
     expect(res.json.firstCall.args[0].error.message).to.equal('Enter your name.');
+  });
+
+  it('never logs or returns the text of a malformed JSON body', () => {
+    const req = { log: { error: sinon.spy(), warn: sinon.spy() } };
+    const res = makeRes();
+    const parseError = Object.assign(new SyntaxError('Unexpected token in JSON: {"password":"secret123"'), { status: 400, type: 'entity.parse.failed' });
+    errorHandler(parseError, req, res, () => {});
+    expect(JSON.stringify(req.log.warn.firstCall.args)).to.not.include('secret123');
+    expect(res.json.firstCall.args[0].error.message).to.equal('The request body is not valid JSON.');
+  });
+
+  it('uses a generic message for other client errors that are not ours', () => {
+    const req = { log: { error: sinon.spy(), warn: sinon.spy() } };
+    const res = makeRes();
+    errorHandler(Object.assign(new Error('internal detail'), { status: 400 }), req, res, () => {});
+    expect(res.json.firstCall.args[0].error.message).to.equal('The request could not be processed.');
   });
 
   it('notFound forwards a 404 error that names the route', () => {
