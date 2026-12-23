@@ -6,6 +6,15 @@ const userRepository = require('../repositories/userRepository');
 const { BadRequestError, UnauthorizedError, ConflictError, NotFoundError } = require('../errors');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_NAME = 100; // users.name is VARCHAR(100)
+const MAX_EMAIL = 255; // users.email is VARCHAR(255)
+
+// A missing value counts as empty text. Anything else that is not a string is a client error, not a crash.
+function asText(value, label) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new BadRequestError(`${label} must be text.`);
+  return value;
+}
 
 const signToken = (user) =>
   jwt.sign({ id: user.id }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
@@ -19,27 +28,39 @@ function verifyToken(token) {
 }
 
 async function signup({ name, email, password } = {}) {
-  const cleanName = (name || '').trim();
-  const cleanEmail = (email || '').trim().toLowerCase();
+  const cleanName = asText(name, 'Name').trim();
+  const cleanEmail = asText(email, 'Email').trim().toLowerCase();
+  const plainPassword = asText(password, 'Password');
   if (!cleanName) throw new BadRequestError('Enter your name.');
+  if (cleanName.length > MAX_NAME) throw new BadRequestError(`Use at most ${MAX_NAME} characters for your name.`);
   if (!EMAIL_RE.test(cleanEmail)) throw new BadRequestError('Enter a valid email.');
-  if (!password || password.length < 6) {
+  if (cleanEmail.length > MAX_EMAIL) throw new BadRequestError(`Use at most ${MAX_EMAIL} characters for your email.`);
+  if (plainPassword.length < 6) {
     throw new BadRequestError('Use a password with at least 6 characters.');
   }
   if (await userRepository.findByEmail(cleanEmail)) {
     throw new ConflictError('An account with this email already exists.');
   }
 
-  const passwordHash = await bcrypt.hash(password, 10);
-  const id = await userRepository.create({ name: cleanName, email: cleanEmail, passwordHash });
+  const passwordHash = await bcrypt.hash(plainPassword, 10);
+  let id;
+  try {
+    id = await userRepository.create({ name: cleanName, email: cleanEmail, passwordHash });
+  } catch (err) {
+    // Two signups can pass the lookup above at the same time. The unique index then rejects the second one.
+    if (err.code === 'ER_DUP_ENTRY') throw new ConflictError('An account with this email already exists.');
+    throw err;
+  }
   const user = { id, name: cleanName, email: cleanEmail };
   logger.info({ userId: id }, 'user signed up');
   return { user, token: signToken(user) };
 }
 
 async function login({ email, password } = {}) {
-  const found = await userRepository.findByEmail((email || '').trim().toLowerCase());
-  const valid = found && (await bcrypt.compare(password || '', found.password_hash));
+  const cleanEmail = asText(email, 'Email').trim().toLowerCase();
+  const plainPassword = asText(password, 'Password');
+  const found = await userRepository.findByEmail(cleanEmail);
+  const valid = found && (await bcrypt.compare(plainPassword, found.password_hash));
   if (!valid) {
     logger.warn('failed login attempt');
     throw new UnauthorizedError('Email or password is incorrect.');
